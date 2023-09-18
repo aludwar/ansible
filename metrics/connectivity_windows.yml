@@ -21,12 +21,13 @@
         reachable: "{{ ansible_play_hosts | length }}"
         total_servers: "{{ ansible_play_hosts_all | length }}"
 
-- name: Write Connectivity Resutls to File
+- name: Write Connectivity Results to File
   hosts: nfs.ludwar.ca
+  gather_facts: false
 
   tasks:
     - name: Populate results to connectivity report
       ansible.builtin.template:
         src: connectivity.j2
-        dest: /home/aludwar/metric_connectivity_report.txt
+        dest: /home/aludwar/connectivity_report.txt
         mode: "0644"
