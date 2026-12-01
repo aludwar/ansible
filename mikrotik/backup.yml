@@ -1,92 +1,82 @@
 ---
-# Collections: ansible-galaxy collection install -r mikrotik/requirements.yml
-# On backup delegate host: pip install --user paramiko scp (for net_get).
-# Targets RouterOS only (see inventory [network]); SwOS devices are not supported.
-# Required inventory vars: backup_delegate_host (inventory hostname), backup_dest_dir
-- name: Backup Mikrotik RouterOS configuration
+# AAP job template extra vars (see README): backup_host, backup_dir, network_backup_user, linux_backup_user
+# Attach Network + Machine (Linux) credentials on the job; passwords/keys come from hostvars, not extra vars.
+- name: Backup MikroTik RouterOS
   hosts: network
   gather_facts: false
+  become: false
   vars:
-    backup_timestamp: "{{ lookup('pipe', 'date +%Y-%m-%d-%H%M') }}"
-    backup_basename: "{{ backup_timestamp }}_{{ inventory_hostname }}"
+    backup_name: "{{ lookup('pipe', 'date +%Y-%m-%d-%H%M') }}_{{ inventory_hostname }}"
+    ansible_user: "{{ network_backup_user }}"
   tasks:
-    - name: Require backup delegate variables
+    - name: Validate backup job variables
       ansible.builtin.assert:
         that:
-          - backup_delegate_host is defined
-          - backup_dest_dir is defined
+          - backup_host is defined
+          - backup_dir is defined
+          - network_backup_user is defined
+          - linux_backup_user is defined
+          - backup_host in hostvars
         fail_msg: >-
-          Define backup_delegate_host (inventory name of the backup server)
-          and backup_dest_dir in inventory group_vars.
+          Set backup_host, backup_dir, network_backup_user, and linux_backup_user in job extra vars.
+          backup_host must match an inventory hostname (for Linux credential injection).
       run_once: true
 
-    - name: Show backup delegate host in use
-      ansible.builtin.debug:
-        msg: "Storing backups on {{ backup_delegate_host }}:{{ backup_dest_dir }}"
-      run_once: true
-
-    - name: Ensure backup destination directory on delegate host
+    - name: Ensure backup directory
       ansible.builtin.file:
-        path: "{{ backup_dest_dir }}"
+        path: "{{ backup_dir }}"
         state: directory
         mode: "0700"
-      delegate_to: "{{ backup_delegate_host }}"
+      delegate_to: "{{ backup_host }}"
       vars:
         ansible_connection: ssh
         ansible_network_os: null
+        ansible_become: false
+        ansible_user: "{{ linux_backup_user }}"
+        ansible_password: "{{ hostvars[backup_host].ansible_password | default(omit) }}"
+        ansible_ssh_private_key_file: "{{ hostvars[backup_host].ansible_ssh_private_key_file | default(omit) }}"
+        ansible_ssh_common_args: "{{ hostvars[backup_host].ansible_ssh_common_args | default(omit) }}"
       run_once: true
 
-    - name: Collect RouterOS facts
-      community.routeros.facts:
-      changed_when: false
+    - name: Save binary backup on device
+      community.routeros.command:
+        commands: "/system backup save name={{ backup_name }} dont-encrypt=yes"
 
-    - name: Create backups on device and copy to delegate host
-      block:
-        - name: Save binary backup on device
-          community.routeros.command:
-            commands: "/system backup save name={{ backup_basename }} dont-encrypt=yes"
-          when: backup_password is not defined
-          changed_when: false
+    - name: Export configuration on device
+      community.routeros.command:
+        commands: "/export show-sensitive file={{ backup_name }}"
 
-        - name: Save encrypted binary backup on device
-          community.routeros.command:
-            commands: "/system backup save name={{ backup_basename }} password={{ backup_password }}"
-          when: backup_password is defined
-          no_log: true
-          changed_when: false
+    - name: Copy binary backup
+      ansible.netcommon.net_get:
+        src: "{{ backup_name }}.backup"
+        dest: "{{ backup_dir }}/{{ backup_name }}.backup"
+      delegate_to: "{{ backup_host }}"
+      vars:
+        ansible_connection: ssh
+        ansible_network_os: null
+        ansible_become: false
+        ansible_user: "{{ linux_backup_user }}"
+        ansible_password: "{{ hostvars[backup_host].ansible_password | default(omit) }}"
+        ansible_ssh_private_key_file: "{{ hostvars[backup_host].ansible_ssh_private_key_file | default(omit) }}"
+        ansible_ssh_common_args: "{{ hostvars[backup_host].ansible_ssh_common_args | default(omit) }}"
 
-        - name: Export configuration to file on device
-          community.routeros.command:
-            commands: /export show-sensitive file={{ backup_basename }}
-          changed_when: false
+    - name: Copy configuration export
+      ansible.netcommon.net_get:
+        src: "{{ backup_name }}.rsc"
+        dest: "{{ backup_dir }}/{{ backup_name }}.rsc"
+      delegate_to: "{{ backup_host }}"
+      vars:
+        ansible_connection: ssh
+        ansible_network_os: null
+        ansible_become: false
+        ansible_user: "{{ linux_backup_user }}"
+        ansible_password: "{{ hostvars[backup_host].ansible_password | default(omit) }}"
+        ansible_ssh_private_key_file: "{{ hostvars[backup_host].ansible_ssh_private_key_file | default(omit) }}"
+        ansible_ssh_common_args: "{{ hostvars[backup_host].ansible_ssh_common_args | default(omit) }}"
 
-        - name: Copy binary backup to delegate host
-          ansible.netcommon.net_get:
-            src: "{{ backup_basename }}.backup"
-            dest: "{{ backup_dest_dir }}/{{ backup_basename }}.backup"
-          delegate_to: "{{ backup_delegate_host }}"
-
-        - name: Copy export to delegate host
-          ansible.netcommon.net_get:
-            src: "{{ backup_basename }}.rsc"
-            dest: "{{ backup_dest_dir }}/{{ backup_basename }}.rsc"
-          delegate_to: "{{ backup_delegate_host }}"
-
-        - name: Report backup paths
-          ansible.builtin.debug:
-            msg:
-              - "{{ backup_dest_dir }}/{{ backup_basename }}.backup"
-              - "{{ backup_dest_dir }}/{{ backup_basename }}.rsc"
-
-      always:
-        - name: Remove binary backup from device
-          community.routeros.command:
-            commands: /file remove {{ backup_basename }}.backup
-          failed_when: false
-          changed_when: false
-
-        - name: Remove export from device
-          community.routeros.command:
-            commands: /file remove {{ backup_basename }}.rsc
-          failed_when: false
-          changed_when: false
+    - name: Remove backup files from device
+      community.routeros.command:
+        commands:
+          - "/file remove {{ backup_name }}.backup"
+          - "/file remove {{ backup_name }}.rsc"
+      failed_when: false
