@@ -2,6 +2,7 @@
 # Collections: ansible-galaxy collection install -r mikrotik/requirements.yml
 # On backup delegate host: pip install --user paramiko scp (for net_get).
 # Targets RouterOS only (see inventory [network]); SwOS devices are not supported.
+# Required inventory vars: backup_delegate_host (inventory hostname), backup_dest_dir
 - name: Backup Mikrotik RouterOS configuration
   hosts: network
   gather_facts: false
@@ -9,30 +10,15 @@
     backup_timestamp: "{{ lookup('pipe', 'date +%Y-%m-%d-%H%M') }}"
     backup_basename: "{{ backup_timestamp }}_{{ inventory_hostname }}"
   tasks:
-    - name: Look up backup delegate DNS name
-      ansible.builtin.command:
-        cmd: getent ahosts {{ backup_delegate_host_name }}
-      register: backup_delegate_dns
-      changed_when: false
-      failed_when: false
-      delegate_to: localhost
-      vars:
-        ansible_connection: local
+    - name: Require backup delegate variables
+      ansible.builtin.assert:
+        that:
+          - backup_delegate_host is defined
+          - backup_dest_dir is defined
+        fail_msg: >-
+          Define backup_delegate_host (inventory name of the backup server)
+          and backup_dest_dir in inventory group_vars.
       run_once: true
-
-    - name: Select backup delegate host (DNS or fallback)
-      ansible.builtin.set_fact:
-        backup_delegate_host: >-
-          {{
-            backup_delegate_host_name
-            if backup_delegate_dns.rc == 0
-            else backup_delegate_host_fallback
-          }}
-      run_once: true
-
-    - name: Propagate backup delegate host to all routers
-      ansible.builtin.set_fact:
-        backup_delegate_host: "{{ hostvars[ansible_play_hosts_all | first]['backup_delegate_host'] }}"
 
     - name: Show backup delegate host in use
       ansible.builtin.debug:

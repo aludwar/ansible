@@ -10,25 +10,42 @@ Playbooks to back up MikroTik devices using the `community.routeros` collection:
    ansible-galaxy collection install -r mikrotik/requirements.yml
    ```
 
-2. On the backup delegate host (primary DNS name or fallback), install SCP support for `net_get`:
+2. On the backup delegate host, install SCP support for `net_get`:
 
    ```bash
    pip install --user paramiko scp
    ```
 
-3. **Your inventory** (not shipped in this folder) needs at least:
-   - **`[network]`** — RouterOS devices only (SwOS switches are not supported by `community.routeros`)
-   - **`[backup_delegate]`** — the host(s) used for `delegate_to` when copying backups (primary and fallback entries as separate hosts, same SSH settings)
+3. **Your inventory** (static inventory in another repo or AAP) needs:
+   - **`[network]`** — RouterOS devices only (SwOS is not supported by `community.routeros`)
+   - A host entry for the backup server (hostname or IP via `ansible_host`) and SSH settings (`ansible_connection: ssh`, credentials)
+   - Variables (see [`group_vars/all.yml`](group_vars/all.yml)):
+     - **`backup_delegate_host`** — that host’s **inventory name** (not necessarily the DNS name Ansible connects to)
+     - **`backup_dest_dir`** — directory on the delegate for `.backup` and `.rsc` files
+   - Router login on **`network`** hosts: `ansible_user` / `ansible_password` (or keys) — vault in shared environments
+   - Optional `backup_password` — encrypts the binary `.backup`
+   - [`group_vars/network.yml`](group_vars/network.yml): `network_cli` / `paramiko` on the `network` group
 
-4. **Required variables** (define in your inventory `group_vars`, e.g. `all.yml` or vault — see [`group_vars/all.yml`](group_vars/all.yml) for the list):
-   - `backup_delegate_host_name` — DNS name tried first for backup storage
-   - `backup_delegate_host_fallback` — used when `getent` cannot resolve the DNS name
-   - `backup_dest_dir` — directory on the delegate where `.backup` and `.rsc` files are written
-   - Router login: `ansible_user` / `ansible_password` (or keys) on **`network`** hosts — vault in shared environments
-   - Optional `backup_password` — encrypts the binary `.backup` (set via vault)
-   - **`[backup_delegate]:vars`**: `ansible_connection: ssh`, `ansible_user`, etc. ([`group_vars/backup_delegate.yml`](group_vars/backup_delegate.yml) is a template)
+Example shape (values live in your inventory repo only):
 
-5. [`group_vars/network.yml`](group_vars/network.yml): `network_cli` / `paramiko` (required for reliable `net_get` over SCP)
+```ini
+[network]
+router1
+router2
+
+[backup]
+backuphost
+
+[backup:vars]
+ansible_connection=ssh
+ansible_user=CHANGEME
+```
+
+```yaml
+# group_vars/all.yml (inventory repo)
+backup_delegate_host: backuphost
+backup_dest_dir: CHANGEME
+```
 
 ## Playbooks
 
@@ -44,7 +61,7 @@ ansible-playbook -i <your-inventory> mikrotik/backup.yml
 ansible-playbook -i <your-inventory> mikrotik/backup.yml --limit <router-inventory-name>
 ```
 
-Delegate resolution runs at the start of the backup play (`run_once` via `localhost`): if DNS resolution fails for `backup_delegate_host_name`, `backup_delegate_host_fallback` is used. **`--limit` on routers is fine** — resolution still runs in that play.
+`--limit` on routers is fine; delegate tasks use `run_once` where appropriate.
 
 ### Artifacts
 

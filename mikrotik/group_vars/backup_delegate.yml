@@ -1,3 +1,0 @@
----
-ansible_connection: ssh
-# ansible_user: <set in your inventory or vault>

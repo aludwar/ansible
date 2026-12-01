@@ -1,5 +1,4 @@
 ---
-# Set in your inventory or vault (do not commit site-specific values):
-# backup_delegate_host_name: <dns-name-of-backup-host>
-# backup_delegate_host_fallback: <ip-or-hostname-if-dns-fails>
+# Set in your static inventory (another repo), vault, or AAP inventory — do not commit site values here:
+# backup_delegate_host: <inventory_hostname of backup server; ansible_host may be DNS or IP>
 # backup_dest_dir: <absolute-path-on-backup-delegate>
