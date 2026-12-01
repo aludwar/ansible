@@ -36,7 +36,7 @@ Passwords and private keys stay in the credentials; the playbook reads secrets f
 
 - Inventory includes `network` routers and the `backup_host` Linux host.
 - **Privilege escalation:** off (`become: false` in playbook).
-- Execution environment: `community.routeros`, `ansible.netcommon`, and `ansible-pylibssh` (`libssh`). `net_get` writes on the controller; the playbook copies those files to `backup_host`.
+- Execution environment: `community.routeros`, `ansible.netcommon`, and `ansible-pylibssh` (`libssh`). The backup host copies the files off the router with `scp -O`.
 
 ## Run locally
 

@@ -6,7 +6,6 @@
   gather_facts: false
   become: false
   vars:
-    backup_name: "{{ lookup('pipe', 'date +%Y-%m-%d-%H%M') }}_{{ inventory_hostname }}"
     ansible_user: "{{ network_backup_user }}"
   tasks:
     - name: Validate backup job variables
@@ -35,6 +34,10 @@
         ansible_user: "{{ linux_backup_user }}"
       run_once: true
 
+    - name: Set backup name
+      ansible.builtin.set_fact:
+        backup_name: "{{ now(fmt='%Y-%m-%d-%H%M') }}_{{ inventory_hostname_short }}"
+
     - name: Save binary backup on device
       community.routeros.command:
         commands: "/system backup save name={{ backup_name }} dont-encrypt=yes"
@@ -43,18 +46,45 @@
       community.routeros.command:
         commands: "/export show-sensitive file={{ backup_name }}"
 
-    - name: Download backups to controller
-      ansible.netcommon.net_get:
-        src: "{{ backup_name }}.{{ item }}"
-        dest: "/tmp/{{ backup_name }}.{{ item }}"
+    - name: List backup files on device
+      community.routeros.command:
+        commands: '/file print terse where name~"{{ backup_name }}"'
+      register: backup_files
+      changed_when: false
+
+    - name: Require binary backup and configuration export
+      ansible.builtin.assert:
+        that:
+          - (backup_name ~ '.backup') in (backup_files.stdout | join('\n'))
+          - (backup_name ~ '.rsc') in (backup_files.stdout | join('\n'))
+        fail_msg: >-
+          {{ inventory_hostname }} did not create {{ backup_name }}.backup and {{ backup_name }}.rsc.
+          RouterOS output: {{ backup_files.stdout | join('\n') }}
+
+    - name: Copy backups from device to backup host
+      ansible.builtin.command:
+        argv:
+          - scp
+          - -O
+          - -o
+          - BatchMode=yes
+          - -o
+          - StrictHostKeyChecking=accept-new
+          - "{{ network_backup_user }}@{{ hostvars[inventory_hostname].ansible_host | default(inventory_hostname) }}:{{ backup_name }}.{{ item }}"
+          - "{{ backup_dir }}/"
       loop:
         - backup
         - rsc
+      delegate_to: "{{ backup_host }}"
+      vars:
+        ansible_connection: ssh
+        ansible_network_os: null
+        ansible_become: false
+        ansible_user: "{{ linux_backup_user }}"
 
-    - name: Copy backups to backup host
-      ansible.builtin.copy:
-        src: "/tmp/{{ backup_name }}.{{ item }}"
-        dest: "{{ backup_dir }}/{{ backup_name }}.{{ item }}"
+    - name: Restrict backup file mode
+      ansible.builtin.file:
+        path: "{{ backup_dir }}/{{ backup_name }}.{{ item }}"
         mode: "0600"
       loop:
         - backup
@@ -72,15 +102,3 @@
           - "/file remove {{ backup_name }}.backup"
           - "/file remove {{ backup_name }}.rsc"
       failed_when: false
-
-    - name: Remove temporary backups from controller
-      ansible.builtin.file:
-        path: "/tmp/{{ backup_name }}.{{ item }}"
-        state: absent
-      loop:
-        - backup
-        - rsc
-      delegate_to: localhost
-      vars:
-        ansible_connection: local
-        ansible_network_os: null
