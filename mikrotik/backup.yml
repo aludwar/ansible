@@ -43,21 +43,22 @@
       community.routeros.command:
         commands: "/export show-sensitive file={{ backup_name }}"
 
-    - name: Copy binary backup
+    - name: Download backups to controller
       ansible.netcommon.net_get:
-        src: "{{ backup_name }}.backup"
-        dest: "{{ backup_dir }}/{{ backup_name }}.backup"
-      delegate_to: "{{ backup_host }}"
-      vars:
-        ansible_connection: ssh
-        ansible_network_os: null
-        ansible_become: false
-        ansible_user: "{{ linux_backup_user }}"
+        src: "{{ backup_name }}.{{ item }}"
+        dest: "/tmp/{{ backup_name }}.{{ item }}"
+      loop:
+        - backup
+        - rsc
 
-    - name: Copy configuration export
-      ansible.netcommon.net_get:
-        src: "{{ backup_name }}.rsc"
-        dest: "{{ backup_dir }}/{{ backup_name }}.rsc"
+    - name: Copy backups to backup host
+      ansible.builtin.copy:
+        src: "/tmp/{{ backup_name }}.{{ item }}"
+        dest: "{{ backup_dir }}/{{ backup_name }}.{{ item }}"
+        mode: "0600"
+      loop:
+        - backup
+        - rsc
       delegate_to: "{{ backup_host }}"
       vars:
         ansible_connection: ssh
@@ -71,3 +72,15 @@
           - "/file remove {{ backup_name }}.backup"
           - "/file remove {{ backup_name }}.rsc"
       failed_when: false
+
+    - name: Remove temporary backups from controller
+      ansible.builtin.file:
+        path: "/tmp/{{ backup_name }}.{{ item }}"
+        state: absent
+      loop:
+        - backup
+        - rsc
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+        ansible_network_os: null

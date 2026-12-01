@@ -36,7 +36,7 @@ Passwords and private keys stay in the credentials; the playbook reads secrets f
 
 - Inventory includes `network` routers and the `backup_host` Linux host.
 - **Privilege escalation:** off (`become: false` in playbook).
-- Execution environment: `community.routeros`, `ansible.netcommon`; backup server needs `scp` (for `net_get`).
+- Execution environment: `community.routeros`, `ansible.netcommon`, and `ansible-pylibssh` (`libssh`). `net_get` writes on the controller; the playbook copies those files to `backup_host`.
 
 ## Run locally
 
@@ -51,4 +51,4 @@ ansible-playbook -i <inventory> mikrotik/backup.yml \
 
 ## Connection defaults
 
-[`group_vars/network.yml`](group_vars/network.yml): `network_cli`, `paramiko` (for `net_get` over SCP).
+[`group_vars/network.yml`](group_vars/network.yml): `network_cli`, `libssh`.
