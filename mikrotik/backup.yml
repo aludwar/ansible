@@ -36,7 +36,7 @@
 
     - name: Set backup name
       ansible.builtin.set_fact:
-        backup_name: "{{ now(fmt='%Y-%m-%d-%H%M') }}_{{ inventory_hostname_short }}"
+        backup_name: "{{ now(fmt='%Y-%m-%d-%H%M') }}_{{ inventory_hostname }}"
 
     - name: Save binary backup on device
       community.routeros.command:
