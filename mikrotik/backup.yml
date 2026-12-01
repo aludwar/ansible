@@ -114,4 +114,4 @@
         commands: '/file remove [find where name="{{ item }}"]'
       loop: "{{ old_backups }}"
       when: old_backups | length > 0
-      failed_when: stdout | string is search('failure:|syntax error|expected end of command|bad command name|no such item')
+      failed_when: (stdout | default('') | string) is search('failure:|syntax error|expected end of command|bad command name|no such item')
