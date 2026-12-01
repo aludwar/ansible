@@ -102,12 +102,23 @@
       register: device_files
       changed_when: false
 
-    - name: Select backup files older than the newest three
+    - name: Select oldest backup pairs beyond six files
       ansible.builtin.set_fact:
-        old_backups: "{{ matched_backups[3:] }}"
+        old_backups: "{{ pair_removal | from_json }}"
       vars:
         backup_file_pattern: 'name="?([0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}_[^"\s]+\.(?:backup|rsc))"?'
-        matched_backups: "{{ device_files.stdout | join('\n') | regex_findall(backup_file_pattern) | sort(reverse=true) }}"
+        matched_backups: "{{ device_files.stdout | join('\n') | regex_findall(backup_file_pattern) | sort }}"
+        backup_stems: "{{ matched_backups | map('regex_replace', '\\.(backup|rsc)$', '') | unique | sort }}"
+        pair_removal: >-
+          {% set ns = namespace(remaining=matched_backups | length, remove=[]) %}
+          {% for stem in backup_stems %}
+          {% if ns.remaining > 6 %}
+          {% set pair = matched_backups | select('match', '^' + (stem | regex_escape) + '\\.(backup|rsc)$') | list %}
+          {% set ns.remove = ns.remove + pair %}
+          {% set ns.remaining = ns.remaining - (pair | length) %}
+          {% endif %}
+          {% endfor %}
+          {{ ns.remove | to_json }}
 
     - name: Remove old backup files from device
       community.routeros.command:
