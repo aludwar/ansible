@@ -96,9 +96,22 @@
         ansible_become: false
         ansible_user: "{{ linux_backup_user }}"
 
-    - name: Remove backup files from device
+    - name: List files on device
       community.routeros.command:
-        commands:
-          - "/file remove {{ backup_name }}.backup"
-          - "/file remove {{ backup_name }}.rsc"
-      failed_when: false
+        commands: /file print terse
+      register: device_files
+      changed_when: false
+
+    - name: Select backup files older than the newest three
+      ansible.builtin.set_fact:
+        old_backups: "{{ matched_backups[3:] }}"
+      vars:
+        backup_file_pattern: 'name="?([0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}_[^"\s]+\.(?:backup|rsc))"?'
+        matched_backups: "{{ device_files.stdout | join('\n') | regex_findall(backup_file_pattern) | sort(reverse=true) }}"
+
+    - name: Remove old backup files from device
+      community.routeros.command:
+        commands: '/file remove [find where name="{{ item }}"]'
+      loop: "{{ old_backups }}"
+      when: old_backups | length > 0
+      failed_when: stdout | string is search('failure:|syntax error|expected end of command|bad command name|no such item')
