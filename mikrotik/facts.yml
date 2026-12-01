@@ -1,0 +1,22 @@
+---
+# Smoke test: verify network_cli connectivity and RouterOS facts (not a backup playbook).
+- name: MikroTik connectivity and facts smoke test
+  hosts: network
+  gather_facts: false
+  tasks:
+    - name: Collect RouterOS facts
+      community.routeros.facts:
+      changed_when: false
+
+    - name: Show RouterOS identity
+      community.routeros.command:
+        commands: /system identity print
+      register: router_identity
+      changed_when: false
+
+    - name: Display identity and platform facts
+      ansible.builtin.debug:
+        msg:
+          identity: "{{ router_identity.stdout | default(['']) | first }}"
+          hostname: "{{ ansible_net_hostname | default('n/a') }}"
+          version: "{{ ansible_net_version | default('n/a') }}"

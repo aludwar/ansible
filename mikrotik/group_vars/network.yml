@@ -1,0 +1,10 @@
+---
+# RouterOS network_cli (required for community.routeros.* and ansible.netcommon.net_get).
+ansible_connection: ansible.netcommon.network_cli
+ansible_network_os: community.routeros.routeros
+ansible_network_cli_ssh_type: paramiko
+
+# Set per host or via Ansible Vault (do not commit plaintext passwords):
+# ansible_user: admin
+# ansible_password: "{{ vault_routeros_password }}"
+# backup_password: "{{ vault_routeros_backup_password }}"  # optional; encrypts .backup on device and disk

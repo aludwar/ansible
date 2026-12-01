@@ -1,0 +1,5 @@
+---
+# Set in your inventory or vault (do not commit site-specific values):
+# backup_delegate_host_name: <dns-name-of-backup-host>
+# backup_delegate_host_fallback: <ip-or-hostname-if-dns-fails>
+# backup_dest_dir: <absolute-path-on-backup-delegate>
