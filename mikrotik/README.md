@@ -33,7 +33,7 @@ Attach **both** credentials to the job template:
 | MikroTik / RouterOS | **Network** | Hosts in `network` |
 | Linux backup server | **Machine** | Host named in `backup_host` |
 
-`network_cli` does not read the Network credential's environment variables on its own, so [`group_vars/network.yml`](group_vars/network.yml) maps `ANSIBLE_NET_USERNAME` and `ANSIBLE_NET_SSH_KEYFILE` to `ansible_user` and `ansible_private_key_file` for routers only. The Machine credential's user and key apply to `backup_host`.
+`network_cli` does not read `ANSIBLE_NET_USERNAME`, so [`group_vars/network.yml`](group_vars/network.yml) maps that variable to `ansible_user` for routers. Router SSH uses the key ansible-runner loads into the job ssh-agent, which is the Machine credential key, so that key must be accepted by the routers. The Machine credential's user applies to `backup_host`.
 
 ### Job settings
 
@@ -45,14 +45,14 @@ Attach **both** credentials to the job template:
 
 ```bash
 ansible-galaxy collection install -r mikrotik/requirements.yml
+ssh-add <path_to_router_key>
 export ANSIBLE_NET_USERNAME=<router_user>
-export ANSIBLE_NET_SSH_KEYFILE=<path_to_router_key>
 ansible-playbook -i <inventory> mikrotik/backup.yml \
   -e backup_host=<backup_host> \
   -e backup_dir=/path/on/backup/host
 ```
 
-Alternatively pass `-e ansible_user=... -e ansible_private_key_file=...` instead of the environment variables (this also applies to `backup_host`, so only do it when both use the same user and key).
+`ssh-add` is required because the playbook does not set `ansible_private_key_file`. Pass `-e ansible_user=...` instead of `ANSIBLE_NET_USERNAME` when you are not using the Network credential environment.
 
 ## Defaults
 

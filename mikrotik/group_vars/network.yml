@@ -3,7 +3,7 @@ ansible_connection: ansible.netcommon.network_cli
 ansible_network_os: community.routeros.routeros
 # libssh (ansible-pylibssh). Paramiko EOF'd on the RouterOS SSH banner.
 ansible_network_cli_ssh_type: libssh
-# network_cli ignores the AAP Network credential's ANSIBLE_NET_* env vars, so map them here.
-# Inventory ansible_user wins over the Machine credential's -u, which then only applies to backup_host.
+# network_cli ignores ANSIBLE_NET_USERNAME. Inventory ansible_user wins over the Machine credential's -u.
+# The SSH key comes from the job ssh-agent (the Machine credential). Do not set ansible_private_key_file
+# from ANSIBLE_NET_SSH_KEYFILE: AAP points that variable at a controller path the execution environment cannot open.
 ansible_user: "{{ lookup('env', 'ANSIBLE_NET_USERNAME') }}"
-ansible_private_key_file: "{{ lookup('env', 'ANSIBLE_NET_SSH_KEYFILE') }}"
