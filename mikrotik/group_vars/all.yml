@@ -1,0 +1,5 @@
+---
+# Controller/EE scratch space for files pulled off the routers before they go to backup_host.
+backup_staging_dir: "/tmp/mikrotik-backup-{{ awx_job_id | default('local') }}"
+# backup/rsc pairs kept on each router.
+backup_device_keep: 3

@@ -1,142 +1,51 @@
 ---
-# AAP job template extra vars (see README): backup_host, backup_dir, network_backup_user, linux_backup_user
-# Attach Network + Machine (Linux) credentials on the job; passwords/keys come from hostvars, not extra vars.
+# AAP job template extra vars (see README): backup_host, backup_dir
+# Attach the Network credential (routers) and the Machine credential (backup_host).
 - name: Backup MikroTik RouterOS
   hosts: network
   gather_facts: false
   become: false
-  vars:
-    ansible_user: "{{ network_backup_user }}"
   tasks:
     - name: Validate backup job variables
       ansible.builtin.assert:
         that:
           - backup_host is defined
           - backup_dir is defined
-          - network_backup_user is defined
-          - linux_backup_user is defined
           - backup_host in hostvars
         fail_msg: >-
-          Set backup_host, backup_dir, network_backup_user, and linux_backup_user in job extra vars.
-          backup_host must match an inventory hostname (for Linux credential injection).
+          Set backup_host and backup_dir in job extra vars.
+          backup_host must match an inventory hostname.
       run_once: true
 
-    - name: Ensure backup directory
+    - name: Create staging directory on controller
       ansible.builtin.file:
-        path: "{{ backup_dir }}"
+        path: "{{ backup_staging_dir }}"
         state: directory
         mode: "0700"
-      delegate_to: "{{ backup_host }}"
-      vars:
-        ansible_connection: ssh
-        ansible_network_os: null
-        ansible_become: false
-        ansible_user: "{{ linux_backup_user }}"
+      delegate_to: localhost
       run_once: true
 
     - name: Set backup name
       ansible.builtin.set_fact:
         backup_name: "{{ now(fmt='%Y-%m-%d-%H%M') }}_{{ inventory_hostname }}"
 
-    - name: Save binary backup on device
+    - name: Save binary backup and configuration export on device
       community.routeros.command:
-        commands: "/system backup save name={{ backup_name }} dont-encrypt=yes"
+        commands:
+          - /system backup save name={{ backup_name }} dont-encrypt=yes
+          - /export show-sensitive file={{ backup_name }}
+      register: save_result
+      failed_when: >-
+        save_result.failed | default(false)
+        or (save_result.stdout | default([]) | join('\n')) is search('failure:|syntax error|expected end of command')
 
-    - name: Export configuration on device
-      community.routeros.command:
-        commands: "/export show-sensitive file={{ backup_name }}"
-
-    - name: List backup files on device
-      community.routeros.command:
-        commands: '/file print terse where name~"{{ backup_name }}"'
-      register: backup_files
-      changed_when: false
-
-    - name: Require binary backup and configuration export
-      ansible.builtin.assert:
-        that:
-          - (backup_name ~ '.backup') in (backup_files.stdout | join('\n'))
-          - (backup_name ~ '.rsc') in (backup_files.stdout | join('\n'))
-        fail_msg: >-
-          {{ inventory_hostname }} did not create {{ backup_name }}.backup and {{ backup_name }}.rsc.
-          RouterOS output: {{ backup_files.stdout | join('\n') }}
-
-    - name: Copy backups from device to backup host
-      vars:
-        network_key_file: "{{ hostvars[inventory_hostname].ansible_ssh_private_key_file | default('') }}"
-        staged_network_key: "{{ backup_dir }}/.network-key-{{ inventory_hostname }}"
-      block:
-        - name: Require the Network credential private key
-          ansible.builtin.assert:
-            that:
-              - network_key_file | length > 0
-            fail_msg: >-
-              The Network credential did not set ansible_ssh_private_key_file.
-              This copy uses that key. The backup host ssh-agent is not available to the job.
-
-        - name: Stage Network credential key on backup host
-          ansible.builtin.copy:
-            src: "{{ network_key_file }}"
-            dest: "{{ staged_network_key }}"
-            mode: "0600"
-            remote_src: false
-          no_log: true
-          delegate_to: "{{ backup_host }}"
-          vars:
-            ansible_connection: ssh
-            ansible_network_os: null
-            ansible_become: false
-            ansible_user: "{{ linux_backup_user }}"
-
-        - name: Copy backup files with the Network credential key
-          ansible.builtin.command:
-            argv:
-              - scp
-              - -O
-              - -i
-              - "{{ staged_network_key }}"
-              - -o
-              - BatchMode=yes
-              - -o
-              - IdentitiesOnly=yes
-              - -o
-              - StrictHostKeyChecking=accept-new
-              - "{{ network_backup_user }}@{{ hostvars[inventory_hostname].ansible_host | default(inventory_hostname) }}:{{ backup_name }}.{{ item }}"
-              - "{{ backup_dir }}/"
-          loop:
-            - backup
-            - rsc
-          delegate_to: "{{ backup_host }}"
-          vars:
-            ansible_connection: ssh
-            ansible_network_os: null
-            ansible_become: false
-            ansible_user: "{{ linux_backup_user }}"
-      always:
-        - name: Remove staged Network credential key
-          ansible.builtin.file:
-            path: "{{ staged_network_key }}"
-            state: absent
-          delegate_to: "{{ backup_host }}"
-          vars:
-            ansible_connection: ssh
-            ansible_network_os: null
-            ansible_become: false
-            ansible_user: "{{ linux_backup_user }}"
-
-    - name: Restrict backup file mode
-      ansible.builtin.file:
-        path: "{{ backup_dir }}/{{ backup_name }}.{{ item }}"
-        mode: "0600"
+    - name: Download backup files to controller
+      ansible.netcommon.net_get:
+        src: "{{ backup_name }}.{{ item }}"
+        dest: "{{ backup_staging_dir }}/{{ backup_name }}.{{ item }}"
       loop:
         - backup
         - rsc
-      delegate_to: "{{ backup_host }}"
-      vars:
-        ansible_connection: ssh
-        ansible_network_os: null
-        ansible_become: false
-        ansible_user: "{{ linux_backup_user }}"
 
     - name: List files on device
       community.routeros.command:
@@ -144,27 +53,38 @@
       register: device_files
       changed_when: false
 
-    - name: Select oldest backup pairs beyond six files
-      ansible.builtin.set_fact:
-        old_backups: "{{ pair_removal | from_json }}"
-      vars:
-        backup_file_pattern: 'name="?([0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}_[^"\s]+\.(?:backup|rsc))"?'
-        matched_backups: "{{ device_files.stdout | join('\n') | regex_findall(backup_file_pattern) | sort }}"
-        backup_stems: "{{ matched_backups | map('regex_replace', '\\.(backup|rsc)$', '') | unique | sort }}"
-        pair_removal: >-
-          {% set ns = namespace(remaining=matched_backups | length, remove=[]) %}
-          {% for stem in backup_stems %}
-          {% if ns.remaining > 6 %}
-          {% set pair = matched_backups | select('match', '^' + (stem | regex_escape) + '\\.(backup|rsc)$') | list %}
-          {% set ns.remove = ns.remove + pair %}
-          {% set ns.remaining = ns.remaining - (pair | length) %}
-          {% endif %}
-          {% endfor %}
-          {{ ns.remove | to_json }}
-
-    - name: Remove old backup files from device
+    - name: Remove old backups from device
       community.routeros.command:
-        commands: '/file remove [find where name="{{ item }}"]'
-      loop: "{{ old_backups }}"
-      when: old_backups | length > 0
-      failed_when: (stdout | default('') | string) is search('failure:|syntax error|expected end of command|bad command name|no such item')
+        commands: /file remove [find where name="{{ item }}.backup" or name="{{ item }}.rsc"]
+      loop: "{{ old_backup_stems }}"
+      vars:
+        old_backup_stems: >-
+          {{ (device_files.stdout[0]
+              | regex_findall('[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}_' ~ (inventory_hostname | regex_escape) ~ '(?=[.](?:backup|rsc))')
+              | unique | sort)[:-(backup_device_keep | int)] }}
+
+- name: Store MikroTik backups on backup host
+  hosts: "{{ backup_host | default([]) }}"
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Copy backups to backup host
+      block:
+        - name: Ensure backup directory
+          ansible.builtin.file:
+            path: "{{ backup_dir }}"
+            state: directory
+            mode: "0700"
+
+        - name: Copy staged backup files
+          ansible.builtin.copy:
+            src: "{{ backup_staging_dir }}/"
+            dest: "{{ backup_dir }}/"
+            mode: "0600"
+      always:
+        - name: Remove staging directory on controller
+          ansible.builtin.file:
+            path: "{{ backup_staging_dir }}"
+            state: absent
+          delegate_to: localhost
+          run_once: true
