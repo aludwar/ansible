@@ -30,13 +30,13 @@ Attach **both** credentials to the job template (order does not matter; AAP appl
 | MikroTik / RouterOS | **Network** | Hosts in `network` |
 | Linux backup server | **Machine** | Host named in `backup_host` |
 
-Passwords and private keys stay in the credentials; the playbook reads secrets from `hostvars` on each host and on `backup_host` when delegating.
+Passwords and private keys stay in the credentials. RouterOS tasks use the Network credential through `network_cli`. The copy to the backup host runs `scp -O -i` with that same private key, staged on the backup host for the task and removed afterward. The backup host ssh-agent is not used.
 
 ### Job settings
 
 - Inventory includes `network` routers and the `backup_host` Linux host.
 - **Privilege escalation:** off (`become: false` in playbook).
-- Execution environment: `community.routeros`, `ansible.netcommon`, and `ansible-pylibssh` (`libssh`). The backup host copies the files off the router with `scp -O`.
+- Execution environment: `community.routeros`, `ansible.netcommon`, and `ansible-pylibssh` (`libssh`). The backup host copies the files off the router with `scp -O -i` and the Network credential key.
 
 ## Run locally
 

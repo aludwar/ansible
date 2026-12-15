@@ -62,25 +62,67 @@
           RouterOS output: {{ backup_files.stdout | join('\n') }}
 
     - name: Copy backups from device to backup host
-      ansible.builtin.command:
-        argv:
-          - scp
-          - -O
-          - -o
-          - BatchMode=yes
-          - -o
-          - StrictHostKeyChecking=accept-new
-          - "{{ network_backup_user }}@{{ hostvars[inventory_hostname].ansible_host | default(inventory_hostname) }}:{{ backup_name }}.{{ item }}"
-          - "{{ backup_dir }}/"
-      loop:
-        - backup
-        - rsc
-      delegate_to: "{{ backup_host }}"
       vars:
-        ansible_connection: ssh
-        ansible_network_os: null
-        ansible_become: false
-        ansible_user: "{{ linux_backup_user }}"
+        network_key_file: "{{ hostvars[inventory_hostname].ansible_ssh_private_key_file | default('') }}"
+        staged_network_key: "{{ backup_dir }}/.network-key-{{ inventory_hostname }}"
+      block:
+        - name: Require the Network credential private key
+          ansible.builtin.assert:
+            that:
+              - network_key_file | length > 0
+            fail_msg: >-
+              The Network credential did not set ansible_ssh_private_key_file.
+              This copy uses that key. The backup host ssh-agent is not available to the job.
+
+        - name: Stage Network credential key on backup host
+          ansible.builtin.copy:
+            src: "{{ network_key_file }}"
+            dest: "{{ staged_network_key }}"
+            mode: "0600"
+            remote_src: false
+          no_log: true
+          delegate_to: "{{ backup_host }}"
+          vars:
+            ansible_connection: ssh
+            ansible_network_os: null
+            ansible_become: false
+            ansible_user: "{{ linux_backup_user }}"
+
+        - name: Copy backup files with the Network credential key
+          ansible.builtin.command:
+            argv:
+              - scp
+              - -O
+              - -i
+              - "{{ staged_network_key }}"
+              - -o
+              - BatchMode=yes
+              - -o
+              - IdentitiesOnly=yes
+              - -o
+              - StrictHostKeyChecking=accept-new
+              - "{{ network_backup_user }}@{{ hostvars[inventory_hostname].ansible_host | default(inventory_hostname) }}:{{ backup_name }}.{{ item }}"
+              - "{{ backup_dir }}/"
+          loop:
+            - backup
+            - rsc
+          delegate_to: "{{ backup_host }}"
+          vars:
+            ansible_connection: ssh
+            ansible_network_os: null
+            ansible_become: false
+            ansible_user: "{{ linux_backup_user }}"
+      always:
+        - name: Remove staged Network credential key
+          ansible.builtin.file:
+            path: "{{ staged_network_key }}"
+            state: absent
+          delegate_to: "{{ backup_host }}"
+          vars:
+            ansible_connection: ssh
+            ansible_network_os: null
+            ansible_become: false
+            ansible_user: "{{ linux_backup_user }}"
 
     - name: Restrict backup file mode
       ansible.builtin.file:
